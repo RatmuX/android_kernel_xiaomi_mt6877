@@ -93,6 +93,14 @@ void mtk_jpeg_set_enc_src(struct mtk_jpeg_ctx *ctx,  void __iomem *base,
 		else
 			writel(dma_addr, base + JPEG_ENC_SRC_CHROMA_ADDR);
 	}
+
+	/* Both NV12/NV21 planes can also come in one buffer */
+	if (ctx->jpeg->variant->camera_hal && src_buf->num_planes == 1 &&
+	    (ctx->out_q.fmt->fourcc == V4L2_PIX_FMT_NV12M ||
+	     ctx->out_q.fmt->fourcc == V4L2_PIX_FMT_NV21M))
+		writel(dma_addr + ctx->out_q.pix_mp.plane_fmt[0].bytesperline *
+		       ctx->out_q.pix_mp.height,
+		       base + JPEG_ENC_SRC_CHROMA_ADDR);
 }
 EXPORT_SYMBOL_GPL(mtk_jpeg_set_enc_src);
 
@@ -105,9 +113,16 @@ void mtk_jpeg_set_enc_dst(struct mtk_jpeg_ctx *ctx, void __iomem *base,
 	u32 dma_addr_offsetmask;
 
 	dma_addr = vb2_dma_contig_plane_dma_addr(dst_buf, 0);
-	dma_addr_offset = ctx->enable_exif ? MTK_JPEG_MAX_EXIF_SIZE : 0;
-	dma_addr_offsetmask = dma_addr & JPEG_ENC_DST_ADDR_OFFSET_MASK;
 	size = vb2_plane_size(dst_buf, 0);
+	if (ctx->jpeg->variant->camera_hal) {
+		/* The HAL writes the EXIF header itself, ahead of dst_offset */
+		dma_addr += ctx->dst_offset;
+		size -= ctx->dst_offset;
+		dma_addr_offset = 0;
+	} else {
+		dma_addr_offset = ctx->enable_exif ? MTK_JPEG_MAX_EXIF_SIZE : 0;
+	}
+	dma_addr_offsetmask = dma_addr & JPEG_ENC_DST_ADDR_OFFSET_MASK;
 
 	writel(dma_addr_offset & ~0xf, base + JPEG_ENC_OFFSET_ADDR);
 	writel(dma_addr_offsetmask & 0xf, base + JPEG_ENC_BYTE_OFFSET_MASK);
@@ -178,6 +193,12 @@ void mtk_jpeg_set_enc_params(struct mtk_jpeg_ctx *ctx,  void __iomem *base)
 		value |= JPEG_ENC_CTRL_RESTART_EN_BIT;
 	else
 		value &= ~JPEG_ENC_CTRL_RESTART_EN_BIT;
+	if (ctx->jpeg->variant->camera_hal) {
+		/* Pad crops that do not end on an MCU boundary */
+		value |= JPEG_ENC_CTRL_RDMA_PADDING_EN |
+			 JPEG_ENC_CTRL_RDMA_RIGHT_PADDING_EN;
+		value &= ~JPEG_ENC_CTRL_RDMA_PADDING_0_EN;
+	}
 	writel(value, base + JPEG_ENC_CTRL);
 
 	writel(ctx->restart_interval, base + JPEG_ENC_RST_MCU_NUM);

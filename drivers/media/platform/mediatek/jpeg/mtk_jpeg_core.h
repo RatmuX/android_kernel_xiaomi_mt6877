@@ -34,6 +34,10 @@
 
 #define MTK_JPEG_MAX_EXIF_SIZE	(64 * 1024)
 
+/* Controls used by the MediaTek camera HAL */
+#define V4L2_CID_MTK_JPEG_ENABLE_EXIF	(V4L2_CID_JPEG_CLASS_BASE + 5)
+#define V4L2_CID_MTK_JPEG_DST_OFFSET	(V4L2_CID_JPEG_CLASS_BASE + 6)
+
 /**
  * enum mtk_jpeg_ctx_state - states of the context state machine
  * @MTK_JPEG_INIT:		current state is initialized
@@ -61,6 +65,7 @@ enum mtk_jpeg_ctx_state {
  * @out_q_default_fourcc:	output queue default fourcc
  * @cap_q_default_fourcc:	capture queue default fourcc
  * @multi_core:		mark jpeg hw is multi_core or not
+ * @camera_hal:			encoder is driven by the MediaTek camera HAL
  * @jpeg_worker:		jpeg dec or enc worker
  */
 struct mtk_jpeg_variant {
@@ -77,6 +82,7 @@ struct mtk_jpeg_variant {
 	u32 out_q_default_fourcc;
 	u32 cap_q_default_fourcc;
 	bool multi_core;
+	bool camera_hal;
 	void (*jpeg_worker)(struct work_struct *work);
 };
 
@@ -277,6 +283,7 @@ struct mtk_jpeg_q_data {
  * @enable_exif:		enable exif mode of jpeg encoder
  * @enc_quality:		jpeg encoder quality
  * @restart_interval:		jpeg encoder restart interval
+ * @dst_offset:		offset of the encoded image in the capture buffer
  * @ctrl_hdl:			controls handler
  * @jpeg_work:			jpeg encoder workqueue
  * @total_frame_num:		encoded frame number
@@ -293,6 +300,7 @@ struct mtk_jpeg_ctx {
 	bool enable_exif;
 	u8 enc_quality;
 	u8 restart_interval;
+	u32 dst_offset;
 	struct v4l2_ctrl_handler ctrl_hdl;
 
 	struct work_struct jpeg_work;

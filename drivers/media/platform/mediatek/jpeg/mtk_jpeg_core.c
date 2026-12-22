@@ -76,6 +76,74 @@ static struct mtk_jpeg_fmt mtk_jpeg_enc_formats[] = {
 	},
 };
 
+static struct mtk_jpeg_fmt mt6877_jpeg_enc_formats[] = {
+	{
+		.fourcc		= V4L2_PIX_FMT_JPEG,
+		.colplanes	= 1,
+		.flags		= MTK_JPEG_FMT_FLAG_CAPTURE,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV12M,
+		.hw_format	= JPEG_ENC_YUV_FORMAT_NV12,
+		.h_sample	= {4, 4},
+		.v_sample	= {4, 2},
+		.colplanes	= 2,
+		.h_align	= 16,
+		.v_align	= 16,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV21M,
+		.hw_format	= JEPG_ENC_YUV_FORMAT_NV21,
+		.h_sample	= {4, 4},
+		.v_sample	= {4, 2},
+		.colplanes	= 2,
+		.h_align	= 16,
+		.v_align	= 16,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV12M,
+		.hw_format	= JPEG_ENC_YUV_FORMAT_NV12,
+		.h_sample	= {4},
+		.v_sample	= {6},
+		.colplanes	= 1,
+		.h_align	= 16,
+		.v_align	= 16,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_NV21M,
+		.hw_format	= JEPG_ENC_YUV_FORMAT_NV21,
+		.h_sample	= {4},
+		.v_sample	= {6},
+		.colplanes	= 1,
+		.h_align	= 16,
+		.v_align	= 16,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_YUYV,
+		.hw_format	= JPEG_ENC_YUV_FORMAT_YUYV,
+		.h_sample	= {8},
+		.v_sample	= {4},
+		.colplanes	= 1,
+		.h_align	= 16,
+		.v_align	= 8,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+	{
+		.fourcc		= V4L2_PIX_FMT_YVYU,
+		.hw_format	= JPEG_ENC_YUV_FORMAT_YVYU,
+		.h_sample	= {8},
+		.v_sample	= {4},
+		.colplanes	= 1,
+		.h_align	= 16,
+		.v_align	= 8,
+		.flags		= MTK_JPEG_FMT_FLAG_OUTPUT,
+	},
+};
+
 static struct mtk_jpeg_fmt mtk_jpeg_dec_formats[] = {
 	{
 		.fourcc		= V4L2_PIX_FMT_JPEG,
@@ -155,6 +223,12 @@ static int vidioc_jpeg_enc_s_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_JPEG_ACTIVE_MARKER:
 		ctx->enable_exif = ctrl->val & V4L2_JPEG_ACTIVE_MARKER_APP1;
 		break;
+	case V4L2_CID_MTK_JPEG_ENABLE_EXIF:
+		ctx->enable_exif = ctrl->val;
+		break;
+	case V4L2_CID_MTK_JPEG_DST_OFFSET:
+		ctx->dst_offset = ctrl->val;
+		break;
 	}
 
 	return 0;
@@ -164,10 +238,30 @@ static const struct v4l2_ctrl_ops mtk_jpeg_enc_ctrl_ops = {
 	.s_ctrl = vidioc_jpeg_enc_s_ctrl,
 };
 
+static const struct v4l2_ctrl_config mtk_jpeg_camera_hal_ctrls[] = {
+	{
+		.ops = &mtk_jpeg_enc_ctrl_ops,
+		.id = V4L2_CID_MTK_JPEG_ENABLE_EXIF,
+		.name = "Enable Exif",
+		.type = V4L2_CTRL_TYPE_BOOLEAN,
+		.max = 1,
+		.step = 1,
+	},
+	{
+		.ops = &mtk_jpeg_enc_ctrl_ops,
+		.id = V4L2_CID_MTK_JPEG_DST_OFFSET,
+		.name = "Dst Offset",
+		.type = V4L2_CTRL_TYPE_INTEGER,
+		.max = 0x0ffffff0,
+		.step = 1,
+	},
+};
+
 static int mtk_jpeg_enc_ctrls_setup(struct mtk_jpeg_ctx *ctx)
 {
 	const struct v4l2_ctrl_ops *ops = &mtk_jpeg_enc_ctrl_ops;
 	struct v4l2_ctrl_handler *handler = &ctx->ctrl_hdl;
+	int i;
 
 	v4l2_ctrl_handler_init(handler, 3);
 
@@ -175,8 +269,15 @@ static int mtk_jpeg_enc_ctrls_setup(struct mtk_jpeg_ctx *ctx)
 			  1, 0);
 	v4l2_ctrl_new_std(handler, ops, V4L2_CID_JPEG_COMPRESSION_QUALITY, 48,
 			  100, 1, 90);
-	v4l2_ctrl_new_std(handler, ops, V4L2_CID_JPEG_ACTIVE_MARKER, 0,
-			  V4L2_JPEG_ACTIVE_MARKER_APP1, 0, 0);
+	if (ctx->jpeg->variant->camera_hal) {
+		for (i = 0; i < ARRAY_SIZE(mtk_jpeg_camera_hal_ctrls); i++)
+			v4l2_ctrl_new_custom(handler,
+					     &mtk_jpeg_camera_hal_ctrls[i],
+					     NULL);
+	} else {
+		v4l2_ctrl_new_std(handler, ops, V4L2_CID_JPEG_ACTIVE_MARKER, 0,
+				  V4L2_JPEG_ACTIVE_MARKER_APP1, 0, 0);
+	}
 
 	if (handler->error) {
 		v4l2_ctrl_handler_free(&ctx->ctrl_hdl);
@@ -254,6 +355,30 @@ mtk_jpeg_find_format(struct mtk_jpeg_fmt *mtk_jpeg_formats, int num_formats,
 	}
 
 	return NULL;
+}
+
+static struct mtk_jpeg_fmt *
+mtk_jpeg_find_mplane_format(const struct mtk_jpeg_variant *variant,
+			    const struct v4l2_pix_format_mplane *pix_mp,
+			    unsigned int fmt_type)
+{
+	struct mtk_jpeg_fmt *fmt;
+	int k;
+
+	/* The camera HAL picks one or two planes per frame */
+	if (variant->camera_hal) {
+		for (k = 0; k < variant->num_formats; k++) {
+			fmt = &variant->formats[k];
+
+			if (fmt->fourcc == pix_mp->pixelformat &&
+			    fmt->flags & fmt_type &&
+			    fmt->colplanes == pix_mp->num_planes)
+				return fmt;
+		}
+	}
+
+	return mtk_jpeg_find_format(variant->formats, variant->num_formats,
+				    pix_mp->pixelformat, fmt_type);
 }
 
 static int mtk_jpeg_try_fmt_mplane(struct v4l2_pix_format_mplane *pix_mp,
@@ -384,10 +509,8 @@ static int mtk_jpeg_try_fmt_vid_out_mplane(struct file *file, void *priv,
 	struct mtk_jpeg_dev *jpeg = ctx->jpeg;
 	struct mtk_jpeg_fmt *fmt;
 
-	fmt = mtk_jpeg_find_format(jpeg->variant->formats,
-				   jpeg->variant->num_formats,
-				   f->fmt.pix_mp.pixelformat,
-				   MTK_JPEG_FMT_FLAG_OUTPUT);
+	fmt = mtk_jpeg_find_mplane_format(jpeg->variant, &f->fmt.pix_mp,
+					  MTK_JPEG_FMT_FLAG_OUTPUT);
 	if (!fmt)
 		fmt = ctx->out_q.fmt;
 
@@ -426,9 +549,8 @@ static int mtk_jpeg_s_fmt_mplane(struct mtk_jpeg_ctx *ctx,
 		return -EBUSY;
 	}
 
-	q_data->fmt = mtk_jpeg_find_format(jpeg->variant->formats,
-					   jpeg->variant->num_formats,
-					   pix_mp->pixelformat, fmt_type);
+	q_data->fmt = mtk_jpeg_find_mplane_format(jpeg->variant, pix_mp,
+						  fmt_type);
 	q_data->pix_mp.width = pix_mp->width;
 	q_data->pix_mp.height = pix_mp->height;
 	q_data->enc_crop_rect.width = pix_mp->width;
@@ -718,7 +840,7 @@ static int mtk_jpeg_buf_prepare(struct vb2_buffer *vb)
 
 	for (i = 0; i < q_data->fmt->colplanes; i++) {
 		plane_fmt = q_data->pix_mp.plane_fmt[i];
-		if (ctx->enable_exif &&
+		if (ctx->enable_exif && !ctx->jpeg->variant->camera_hal &&
 		    q_data->fmt->fourcc == V4L2_PIX_FMT_JPEG)
 			vb2_set_plane_payload(vb, i, plane_fmt.sizeimage +
 					      MTK_JPEG_MAX_EXIF_SIZE);
@@ -947,6 +1069,9 @@ static void mtk_jpeg_enc_device_run(void *priv)
 
 	src_buf = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
 	dst_buf = v4l2_m2m_next_dst_buf(ctx->fh.m2m_ctx);
+
+	if (ctx->dst_offset >= vb2_plane_size(&dst_buf->vb2_buf, 0))
+		goto enc_end;
 
 	ret = pm_runtime_resume_and_get(jpeg->dev);
 	if (ret < 0)
@@ -1214,7 +1339,8 @@ static int mtk_jpeg_release(struct file *file)
 	struct mtk_jpeg_dev *jpeg = video_drvdata(file);
 	struct mtk_jpeg_ctx *ctx = mtk_jpeg_fh_to_ctx(file->private_data);
 
-	cancel_work_sync(&ctx->jpeg_work);
+	if (jpeg->variant->jpeg_worker)
+		cancel_work_sync(&ctx->jpeg_work);
 	mutex_lock(&jpeg->lock);
 	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
 	v4l2_ctrl_handler_free(&ctx->ctrl_hdl);
@@ -1908,6 +2034,23 @@ static const struct mtk_jpeg_variant mtk_jpeg_drvdata = {
 	.multi_core = false,
 };
 
+static const struct mtk_jpeg_variant mt6877_jpegenc_drvdata = {
+	.clks = mtk_jpeg_clocks,
+	.num_clks = ARRAY_SIZE(mtk_jpeg_clocks),
+	.formats = mt6877_jpeg_enc_formats,
+	.num_formats = ARRAY_SIZE(mt6877_jpeg_enc_formats),
+	.qops = &mtk_jpeg_enc_qops,
+	.irq_handler = mtk_jpeg_enc_irq,
+	.hw_reset = mtk_jpeg_enc_reset,
+	.m2m_ops = &mtk_jpeg_enc_m2m_ops,
+	.dev_name = "mtk-jpeg-enc",
+	.ioctl_ops = &mtk_jpeg_enc_ioctl_ops,
+	.out_q_default_fourcc = V4L2_PIX_FMT_YUYV,
+	.cap_q_default_fourcc = V4L2_PIX_FMT_JPEG,
+	.multi_core = false,
+	.camera_hal = true,
+};
+
 static struct mtk_jpeg_variant mtk8195_jpegenc_drvdata = {
 	.formats = mtk_jpeg_enc_formats,
 	.num_formats = MTK_JPEG_ENC_NUM_FORMATS,
@@ -1946,6 +2089,10 @@ static const struct of_device_id mtk_jpeg_match[] = {
 	{
 		.compatible = "mediatek,mtk-jpgenc",
 		.data = &mtk_jpeg_drvdata,
+	},
+	{
+		.compatible = "mediatek,jpgenc",
+		.data = &mt6877_jpegenc_drvdata,
 	},
 	{
 		.compatible = "mediatek,mt8195-jpgenc",
