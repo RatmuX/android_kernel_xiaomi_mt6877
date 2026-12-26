@@ -16,6 +16,8 @@
 #include <linux/arm-smccc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <linux/syscore_ops.h>
+#include <linux/of_platform.h>
+#include <linux/platform_device.h>
 
 /* TODO: UFS no use clockbuff*/
 #if defined(CONFIG_MTK_UFS_SUPPORT)
@@ -1814,6 +1816,45 @@ static struct syscore_ops clkbuf_dbg_syscore_ops = {
 	.resume = clkbuf_syscore_dbg_resume,
 };
 
+#if defined(CONFIG_MACH_MT6877) && defined(CONFIG_MTK_NFC_CLKBUF_ENABLE)
+/*
+ * XO_NFC is the 26 MHz reference clock of the NFC controller on MT6877 and has
+ * to stay on. The clock buffer node is not a child of the PMIC there, so
+ * g_clkbuf_pmic_regmap is not set and clk_buf_ctrl_internal() has no effect.
+ * Use the regmap of the PMIC wrapper instead.
+ */
+static void clk_buf_force_on_nfc(void)
+{
+	const unsigned int mask =
+		(PMIC_XO_EXTBUF3_MODE_MASK << PMIC_XO_EXTBUF3_MODE_SHIFT) |
+		(PMIC_XO_EXTBUF3_EN_M_MASK << PMIC_XO_EXTBUF3_EN_M_SHIFT);
+	struct platform_device *pdev;
+	struct regmap *regmap = NULL;
+	struct device_node *node;
+	unsigned int val = 0;
+	int ret = -ENODEV;
+
+	node = of_find_compatible_node(NULL, NULL, PWRAP_DTS_NODE_NAME);
+	if (node) {
+		pdev = of_find_device_by_node(node);
+		of_node_put(node);
+		if (pdev) {
+			regmap = dev_get_regmap(&pdev->dev, NULL);
+			put_device(&pdev->dev);
+		}
+	}
+
+	/* manual mode (0), enabled */
+	if (regmap)
+		ret = regmap_update_bits(regmap, PMIC_DCXO_CW00, mask,
+			PMIC_XO_EXTBUF3_EN_M_MASK << PMIC_XO_EXTBUF3_EN_M_SHIFT);
+	if (!ret)
+		ret = regmap_read(regmap, PMIC_DCXO_CW00, &val);
+
+	pr_info("%s: ret=%d, DCXO_CW00=0x%x\n", __func__, ret, val);
+}
+#endif
+
 void clk_buf_post_init(void)
 {
 #if 0
@@ -1836,6 +1877,8 @@ void clk_buf_post_init(void)
 	/* no need to use XO_NFC if no NFC */
 	clk_buf_ctrl_internal(CLK_BUF_NFC, CLK_BUF_FORCE_OFF);
 	CLK_BUF3_STATUS = CLOCK_BUFFER_DISABLE;
+#elif defined(CONFIG_MACH_MT6877)
+	clk_buf_force_on_nfc();
 #endif
 #ifdef CLKBUF_USE_BBLPM
 	if (bblpm_switch == 2) {
