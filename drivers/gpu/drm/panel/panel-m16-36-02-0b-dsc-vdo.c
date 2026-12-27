@@ -232,6 +232,7 @@ static struct mtk_panel_params ext_params_60hz = {
 	.physical_height_um = PHYSICAL_HEIGHT,
 };
 
+#ifdef ENABLE_90HZ
 static struct mtk_panel_params ext_params_90hz = {
 	.lcm_index = 1,
 	.pll_clk = DATA_RATE / 2,
@@ -307,6 +308,7 @@ static struct mtk_panel_params ext_params_90hz = {
 	.physical_width_um = PHYSICAL_WIDTH,
 	.physical_height_um = PHYSICAL_HEIGHT,
 };
+#endif
 
 static struct mtk_panel_params ext_params_120hz = {
 	.lcm_index = 1,
@@ -719,6 +721,8 @@ static const struct drm_display_mode mode_30hz = {
 };
 #endif
 
+/* The panel shows color tints at 90 Hz, so do not expose that mode. */
+#ifdef ENABLE_90HZ
 static const struct drm_display_mode mode_90hz = {
 	.clock = 325201,
 	.hdisplay = 1080,
@@ -732,6 +736,7 @@ static const struct drm_display_mode mode_90hz = {
 	.width_mm = PHYSICAL_WIDTH / 1000,
 	.height_mm = PHYSICAL_HEIGHT / 1000,
 };
+#endif
 
 static const struct drm_display_mode mode_120hz = {
 	.clock = 328029,
@@ -766,7 +771,9 @@ static const struct drm_display_mode *lcm_modes[] = {
 	&mode_30hz,
 #endif
 	&mode_60hz,
+#ifdef ENABLE_90HZ
 	&mode_90hz,
+#endif
 	&mode_120hz,
 };
 
@@ -874,8 +881,10 @@ static int lcm_ext_param_set(struct drm_panel *panel, unsigned int mode)
 	if (vrefresh == 60)
 #endif
 		ext->params = &ext_params_60hz;
+#ifdef ENABLE_90HZ
 	else if (vrefresh == 90)
 		ext->params = &ext_params_90hz;
+#endif
 	else if (vrefresh == 120)
 		ext->params = &ext_params_120hz;
 	else
@@ -1063,8 +1072,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ext_params_30hz.err_flag_irq_gpio = ext_params_60hz.err_flag_irq_gpio;
 	ext_params_30hz.err_flag_irq_flags = ext_params_60hz.err_flag_irq_flags;
 #endif
+#ifdef ENABLE_90HZ
 	ext_params_90hz.err_flag_irq_gpio = ext_params_60hz.err_flag_irq_gpio;
 	ext_params_90hz.err_flag_irq_flags = ext_params_60hz.err_flag_irq_flags;
+#endif
 	ext_params_120hz.err_flag_irq_gpio = ext_params_60hz.err_flag_irq_gpio;
 	ext_params_120hz.err_flag_irq_flags = ext_params_60hz.err_flag_irq_flags;
 
