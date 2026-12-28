@@ -271,12 +271,17 @@ ifeq ($(CONFIG_MACH_MT6877),y)
 obj-$(CONFIG_THERMAL) += mtk_ts_battery.o
 obj-$(CONFIG_THERMAL) += mtk_ts_bts.o
 obj-$(CONFIG_THERMAL) += mtk_ts_btsmdpa.o
+obj-$(CONFIG_THERMAL) += mtk_ts_btsnrpa.o
 obj-$(CONFIG_THERMAL) += mtk_ts_charger_v1.o
 obj-$(CONFIG_THERMAL) += mtk_ts_cpu_noBankv2.o
+obj-$(CONFIG_THERMAL) += mtk_ts_flash.o
 obj-$(CONFIG_THERMAL) += mtk_ts_imgsensor.o
+obj-$(CONFIG_THERMAL) += mtk_ts_ntc.o
 obj-$(CONFIG_THERMAL) += mtk_ts_pa.o
 obj-$(CONFIG_THERMAL) += mtk_ts_pa_thput.o
 obj-$(CONFIG_THERMAL) += mtk_ts_pmic.o
+obj-$(CONFIG_THERMAL) += mtk_ts_quiet.o
+obj-$(CONFIG_THERMAL) += mtk_ts_wifi.o
 ifneq ($(CONFIG_MTK_COMBO_WIFI),)
 obj-$(CONFIG_THERMAL) += mtk_ts_wmt.o
 endif

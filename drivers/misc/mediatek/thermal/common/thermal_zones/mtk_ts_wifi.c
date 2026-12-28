@@ -62,7 +62,7 @@ IMM_GetOneChannelValue(int dwChannel, int data[4], int *rawdata)
  */
 static kuid_t uid = KUIDT_INIT(0);
 static kgid_t gid = KGIDT_INIT(1000);
-static DEFINE_SEMAPHORE(sem_mutex);
+static DEFINE_SEMAPHORE(sem_mutex, 1);
 
 static unsigned int interval = 1;	/* seconds, 0 : no auto polling */
 static int trip_temp[10] = { 120000, 110000, 100000, 90000, 80000,
@@ -72,6 +72,7 @@ static struct thermal_zone_device *thz_dev;
 static int mtkts_btswifi_debug_log;
 static int kernelmode;
 static int g_THERMAL_TRIP[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static struct thermal_trip trips[10];
 
 static int num_trip;
 static char g_bind0[20] = {"mtk-cl-shutdown03"};
@@ -634,6 +635,10 @@ static int get_hw_btswifi_temp(void)
 #endif
 
 #if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
+	if (IS_ERR_OR_NULL(thermistor_ch7)) {
+		mtkts_btswifi_dprintk("invalid thermistor_ch7\n");
+		return ret;
+	}
 	ret = iio_read_channel_processed(thermistor_ch7, &val);
 	mtkts_btswifi_dprintk("%s val=%d\n", __func__, val);
 
@@ -776,11 +781,14 @@ static int mtkts_btswifi_get_temp(struct thermal_zone_device *thermal, int *t)
 		mtkts_btswifi_dprintk("T=%d\n", (int)*t);
 
 	if ((int)*t >= polling_trip_temp1)
-		thermal->polling_delay = interval * 1000;
+		thermal->polling_delay_jiffies =
+			msecs_to_jiffies(interval * 1000);
 	else if ((int)*t < polling_trip_temp2)
-		thermal->polling_delay = interval * polling_factor2;
+		thermal->polling_delay_jiffies =
+			msecs_to_jiffies(interval * polling_factor2);
 	else
-		thermal->polling_delay = interval * polling_factor1;
+		thermal->polling_delay_jiffies =
+			msecs_to_jiffies(interval * polling_factor1);
 
 	return 0;
 }
@@ -893,31 +901,10 @@ static int mtkts_btswifi_unbind(struct thermal_zone_device *thermal,
 	return 0;
 }
 
-static int mtkts_btswifi_get_mode(struct thermal_zone_device *thermal,
-				  enum thermal_device_mode *mode)
-{
-	*mode = (kernelmode) ? THERMAL_DEVICE_ENABLED : THERMAL_DEVICE_DISABLED;
-	return 0;
-}
-
-static int mtkts_btswifi_set_mode(struct thermal_zone_device *thermal,
+static int mtkts_btswifi_change_mode(struct thermal_zone_device *thermal,
 				  enum thermal_device_mode mode)
 {
 	kernelmode = mode;
-	return 0;
-}
-
-static int mtkts_btswifi_get_trip_type(
-struct thermal_zone_device *thermal, int trip, enum thermal_trip_type *type)
-{
-	*type = g_THERMAL_TRIP[trip];
-	return 0;
-}
-
-static int mtkts_btswifi_get_trip_temp(
-struct thermal_zone_device *thermal, int trip, int *temp)
-{
-	*temp = trip_temp[trip];
 	return 0;
 }
 
@@ -933,10 +920,7 @@ static struct thermal_zone_device_ops mtkts_btswifi_dev_ops = {
 	.bind = mtkts_btswifi_bind,
 	.unbind = mtkts_btswifi_unbind,
 	.get_temp = mtkts_btswifi_get_temp,
-	.get_mode = mtkts_btswifi_get_mode,
-	.set_mode = mtkts_btswifi_set_mode,
-	.get_trip_type = mtkts_btswifi_get_trip_type,
-	.get_trip_temp = mtkts_btswifi_get_trip_temp,
+	.change_mode = mtkts_btswifi_change_mode,
 	.get_crit_temp = mtkts_btswifi_get_crit_temp,
 };
 
@@ -1384,7 +1368,14 @@ static int of_parse_thermistor(struct platform_device *pdev)
 }
 static int mtkts_btswifi_register_thermal(void)
 {
+	int i;
+
 	mtkts_btswifi_dprintk("[%s]\n", __func__);
+
+	for (i = 0; i < num_trip; i++) {
+		trips[i].temperature = trip_temp[i];
+		trips[i].type = g_THERMAL_TRIP[i];
+	}
 
 	/*if(p_thermal_zone_name){
 	thz_dev = mtk_thermal_zone_device_register(p_thermal_zone_name, num_trip,
@@ -1392,7 +1383,7 @@ static int mtkts_btswifi_register_thermal(void)
 					interval * 1000);
 	}else { */
 		/* trips : trip 0~1 */
-		thz_dev = mtk_thermal_zone_device_register("wifi_therm", num_trip,
+		thz_dev = mtk_thermal_zone_device_register("wifi_therm", trips, num_trip,
 					NULL, &mtkts_btswifi_dev_ops, 0, 0, 0,
 					interval * 1000);
 	//}
@@ -1421,13 +1412,12 @@ static int mtkts_btswifi_open(struct inode *inode, struct file *file)
 	return single_open(file, mtkts_btswifi_read, NULL);
 }
 
-static const struct file_operations mtkts_btswifi_fops = {
-	.owner = THIS_MODULE,
-	.open = mtkts_btswifi_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = mtkts_btswifi_write,
-	.release = single_release,
+static const struct proc_ops mtkts_btswifi_fops = {
+	.proc_open = mtkts_btswifi_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = mtkts_btswifi_write,
+	.proc_release = single_release,
 };
 
 
@@ -1436,19 +1426,20 @@ static int mtkts_btswifi_param_open(struct inode *inode, struct file *file)
 	return single_open(file, mtkts_btswifi_param_read, NULL);
 }
 
-static const struct file_operations mtkts_btswifi_param_fops = {
-	.owner = THIS_MODULE,
-	.open = mtkts_btswifi_param_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.write = mtkts_btswifi_param_write,
-	.release = single_release,
+static const struct proc_ops mtkts_btswifi_param_fops = {
+	.proc_open = mtkts_btswifi_param_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_write = mtkts_btswifi_param_write,
+	.proc_release = single_release,
 };
 
 
 #if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
 static int mtkts_btswifi_probe(struct platform_device *pdev)
 {
+	struct proc_dir_entry *entry = NULL;
+	struct proc_dir_entry *mtkts_btswifi_dir = NULL;
 	int err = 0;
 	int ret = 0;
 
@@ -1460,14 +1451,9 @@ static int mtkts_btswifi_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 	of_parse_thermistor(pdev);
-	thermistor_ch7 = devm_kzalloc(&pdev->dev, sizeof(*thermistor_ch7),
-		GFP_KERNEL);
-	if (!thermistor_ch7)
-		return -ENOMEM;
-
-	thermistor_ch7 = iio_channel_get(&pdev->dev, "thermistor-ch7");
-	ret = IS_ERR(thermistor_ch7);
-	if (ret) {
+	thermistor_ch7 = devm_iio_channel_get(&pdev->dev, "thermistor-ch7");
+	if (IS_ERR(thermistor_ch7)) {
+		ret = PTR_ERR(thermistor_ch7);
 		mtkts_btswifi_printk("[%s] fail to get auxadc iio ch0: %d\n",
 			__func__, ret);
 		return ret;
@@ -1477,6 +1463,25 @@ static int mtkts_btswifi_probe(struct platform_device *pdev)
 	mtkts_btswifi_printk("[%s]get auxadc iio ch: %d\n", __func__,
 		thermistor_ch7->channel->channel);
 
+	/* setup default table */
+	mtkts_btswifi_prepare_table(g_RAP_ntc_table);
+
+	mtkts_btswifi_dir = mtk_thermal_get_proc_drv_therm_dir_entry();
+	if (!mtkts_btswifi_dir) {
+		mtkts_btswifi_dprintk(
+			"[%s]: mkdir /proc/driver/thermal failed\n", __func__);
+	} else {
+		entry = proc_create("tzbtswifi", 0664, mtkts_btswifi_dir,
+				&mtkts_btswifi_fops);
+		if (entry)
+			proc_set_user(entry, uid, gid);
+
+		entry = proc_create("tzbtswifi_param", 0664, mtkts_btswifi_dir,
+				&mtkts_btswifi_param_fops);
+		if (entry)
+			proc_set_user(entry, uid, gid);
+	}
+	mtkts_btswifi_register_thermal();
 	return err;
 }
 
@@ -1505,8 +1510,6 @@ static struct platform_driver mtk_thermal_btswifi_driver = {
 
 static int __init mtkts_btswifi_init(void)
 {
-	struct proc_dir_entry *entry = NULL;
-	struct proc_dir_entry *mtkts_btswifi_dir = NULL;
 #if defined(CONFIG_MEDIATEK_MT6577_AUXADC)
 	int err = 0;
 #endif
@@ -1520,25 +1523,6 @@ static int __init mtkts_btswifi_init(void)
 		return err;
 	}
 #endif
-	/* setup default table */
-	mtkts_btswifi_prepare_table(g_RAP_ntc_table);
-
-	mtkts_btswifi_dir = mtk_thermal_get_proc_drv_therm_dir_entry();
-	if (!mtkts_btswifi_dir) {
-		mtkts_btswifi_dprintk(
-			"[%s]: mkdir /proc/driver/thermal failed\n", __func__);
-	} else {
-		entry = proc_create("tzbtswifi", 0664, mtkts_btswifi_dir,
-				&mtkts_btswifi_fops);
-		if (entry)
-			proc_set_user(entry, uid, gid);
-
-		entry = proc_create("tzbtswifi_param", 0664, mtkts_btswifi_dir,
-				&mtkts_btswifi_param_fops);
-		if (entry)
-			proc_set_user(entry, uid, gid);
-	}
-	mtkts_btswifi_register_thermal();
 #if 0
 	mtkTTimer_register("mtktsbtswifi", mtkts_btswifi_start_thermal_timer,
 					mtkts_btswifi_cancel_thermal_timer);
