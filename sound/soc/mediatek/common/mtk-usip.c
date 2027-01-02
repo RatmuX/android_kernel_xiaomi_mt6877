@@ -93,7 +93,7 @@ static long usip_ioctl(struct file *fp, unsigned int cmd, unsigned long arg)
 	case SET_USIP_ADSP_PHONE_CALL_ENH_CONFIG:
 		if (copy_from_user(&(usip.adsp_phone_call_enh_config), (void __user *)arg,
 			sizeof(usip.adsp_phone_call_enh_config))) {
-			pr_info("%s(), Fail copy CALL_ENH_CONFIG from user Ptr: %x",
+			pr_info("%s(), Fail copy CALL_ENH_CONFIG from user Ptr: %lx",
 				__func__,
 				arg);
 			ret = -1;
@@ -152,7 +152,7 @@ int usip_mmap_data(struct usip_info *usip, struct vm_area_struct *area)
 
 	pfn = usip->addr_phy >> PAGE_SHIFT;
 	/* ensure that memory does not get swapped to disk */
-	area->vm_flags |= VM_IO;
+	vm_flags_set(area, VM_IO);
 	/* ensure non-cacheable */
 	area->vm_page_prot = pgprot_noncached(area->vm_page_prot);
 	ret = remap_pfn_range(area, area->vm_start,
@@ -202,7 +202,7 @@ static void usip_get_addr(void)
 	} else {
 		usip.memory_ready = true;
 
-		get_md_resv_mem_info(MD_SYS1, &r_rw_base, &r_rw_size,
+		get_md_resv_mem_info(&r_rw_base, &r_rw_size,
 				     &srw_base, &srw_size);
 		pr_info("%s(), 0x%llx %d 0x%llx %d 0x%llx", __func__,
 			r_rw_base, r_rw_size, srw_base, srw_size, phys_addr);
